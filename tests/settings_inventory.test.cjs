@@ -14,6 +14,7 @@ test("inventory publishes immutable app and input snapshots and disposes both su
   const inputSources = [
     { type: "HDMI", number: 1, editName: "Console" },
     { type: "TV", number: 1 },
+    { type: "USB", number: 1, editName: "Media Drive" },
   ];
   const runtime = {
     apps: { getSnapshot: () => appSnapshot, subscribe: subscribe(appListeners) },

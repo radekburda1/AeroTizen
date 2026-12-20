@@ -38,6 +38,7 @@ export interface InputsService extends Store<InputsSnapshot> {
   learnIpControlInput(): Promise<LearnIpControlResult>;
   leave(): void;
   load(done?: (success: boolean) => void): void;
+  loadLatest(done: (success: boolean) => void): () => void;
   portName(source: InputSource): string;
   show(source: InputSource | null): void;
   start(): void;

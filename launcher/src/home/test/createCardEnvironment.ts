@@ -30,6 +30,7 @@ export const createCardEnvironment = (selected = "", presentation: Partial<AppPr
       dispose: () => undefined,
       leave: () => undefined,
       load: () => undefined,
+      loadLatest: () => () => undefined,
       start: () => undefined,
       show: () => undefined,
       subscribe: () => () => undefined,

@@ -395,3 +395,90 @@ test("disposal rejects late learned-port replies and stops restore retries", asy
   assert.equal(h.service.getSnapshot(), snapshot);
   assert.equal(h.timeouts.size, 0);
 });
+
+test("latest discovery waiter survives a superseded read and can be cancelled", () => {
+  const h = harness();
+  h.state.deferred = true;
+  h.service.load();
+  const results = [];
+  h.service.loadLatest((ok) => results.push(ok));
+  const cancel = h.service.loadLatest((ok) => results.push("cancelled:" + ok));
+  cancel();
+  h.service.load();
+  assert.equal(h.pending.length, 2);
+  h.pending[0]({ connected: [], disconnected: [] });
+  assert.deepEqual(results, []);
+  h.pending[1]({ connected: [{ type: "TV", number: 1 }], disconnected: [] });
+  assert.deepEqual(results, [true]);
+  assert.equal(
+    h.service.getSnapshot().sources.some((source) => source.type === "TV"),
+    true,
+  );
+});
+const { createHomeController } = loadTypeScript("launcher/src/home/state/createHomeController.ts");
+test("pinned Live TV waits across refresh and cancels on navigation or timeout", () => {
+  const oldWindow = global.window;
+  const oldDocument = global.document;
+  let nextTimer = 0;
+  const timers = new Map();
+  global.window = {
+    setTimeout: (fn, ms) => {
+      const id = ++nextTimer;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  global.document = { hidden: false };
+  const setup = () => {
+    const h = harness();
+    h.state.deferred = true;
+    h.service.load();
+    const runtime = {
+      inputs: h.service,
+      settingsUi: { isOpen: () => false },
+      config: { FIREPLACE_ID: "" },
+      toast: (message) => h.toasts.push(message),
+      translate: translateEnglish,
+    };
+    const env = {
+      runtime,
+      settings: h.settings,
+      inventory: { getSnapshot: () => ({ apps: [], inputs: [], items: [], ready: true }) },
+      nodes: new Map(),
+      rows: { current: null },
+    };
+    const controller = createHomeController(env, (fn) => fn());
+    const key = "app:" + loadTypeScript("launcher/src/shared/apps/homeAppIds.ts").LIVE_TV_HOME_ID;
+    controller.state.set({ ...controller.state.getSnapshot(), selected: key });
+    controller.activate(key);
+    return { h, controller, key };
+  };
+  try {
+    const first = setup();
+    first.h.service.load();
+    first.h.pending[0]({ connected: [], disconnected: [] });
+    assert.deepEqual(first.h.native, []);
+    assert.deepEqual(first.h.toasts, []);
+    first.h.pending[1]({ connected: [{ type: "TV", number: 1 }], disconnected: [] });
+    assert.equal(first.h.native.length, 1);
+    assert.deepEqual(first.h.toasts, []);
+    assert.equal(timers.size, 0);
+    const leaving = setup();
+    leaving.controller.select("gear");
+    assert.equal(timers.size, 0);
+    leaving.h.pending[0]({ connected: [{ type: "TV", number: 1 }], disconnected: [] });
+    assert.deepEqual(leaving.h.native, []);
+    assert.deepEqual(leaving.h.toasts, []);
+    const stalled = setup();
+    const timeout = [...timers.values()].find((timer) => timer.ms === 5000);
+    assert.ok(timeout);
+    timeout.fn();
+    assert.match(stalled.h.toasts[0], /Could not show Live TV/);
+    stalled.h.pending[0]({ connected: [{ type: "TV", number: 1 }], disconnected: [] });
+    assert.deepEqual(stalled.h.native, []);
+  } finally {
+    global.window = oldWindow;
+    global.document = oldDocument;
+  }
+});

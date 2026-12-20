@@ -12,6 +12,7 @@ import { revealHorizontalItem } from "./horizontalScroll";
 const HEADER_KEYS = ["gear", "samsung-home-shortcut", "home-tab", "apps-tab"] as const;
 const CLOCK_FIRST_HEADER_KEYS = ["home-tab", "apps-tab", "gear", "samsung-home-shortcut"] as const;
 // Reserve 16px for the focus outline beyond the 112px top and 80px bottom fades.
+const LIVE_TV_DISCOVERY_TIMEOUT_MS = 5_000;
 const TOP_SCROLL_CLEARANCE = 128;
 const BOTTOM_SCROLL_CLEARANCE = 96;
 const APPS_END_CLEARANCE = 16;
@@ -140,6 +141,8 @@ export const createHomeController = (
     menu: null,
   });
   let timer: number | undefined;
+  let cancelLiveTv: (() => void) | undefined;
+  let liveTvKey: string | undefined;
   let enterDown = false;
   let started = false;
   let navigated = false;
@@ -154,7 +157,11 @@ export const createHomeController = (
     transaction(() => {
       const before = state.getSnapshot();
       if (Object.keys(patch).some((key) => before[key as keyof HomeState] !== patch[key as keyof HomeState])) {
-        state.set({ ...before, ...patch });
+        const next = { ...before, ...patch };
+        if (!next.active || next.selected !== liveTvKey) {
+          cancelLiveTv?.();
+        }
+        state.set(next);
       }
     });
   const homeIds = () => {
@@ -347,12 +354,34 @@ export const createHomeController = (
     } else if (key.startsWith("app:")) {
       const id = key.slice(4);
       if (id === LIVE_TV_HOME_ID) {
+        cancelLiveTv?.();
         const liveSource = () => runtime.inputs.getSnapshot().sources.find((source) => source.type === "TV");
         const source = liveSource();
         if (source) {
           runtime.inputs.show(source);
         } else {
-          runtime.inputs.load((loaded) => {
+          let active = true;
+          let cancelRead: () => void = () => {};
+          let timeout: number | undefined;
+          const cancel = () => {
+            if (!active) {
+              return;
+            }
+            active = false;
+            if (timeout !== undefined) {
+              window.clearTimeout(timeout);
+            }
+            cancelRead();
+            if (cancelLiveTv === cancel) {
+              cancelLiveTv = undefined;
+              liveTvKey = undefined;
+            }
+          };
+          const finish = (loaded: boolean) => {
+            if (!active) {
+              return;
+            }
+            cancel();
             const current = state.getSnapshot();
             if (!current.active || current.selected !== key) {
               return;
@@ -363,7 +392,14 @@ export const createHomeController = (
             } else {
               runtime.toast(runtime.translate("inputs.couldNotShow", { input: runtime.translate("inputs.liveTv") }));
             }
-          });
+          };
+          liveTvKey = key;
+          cancelLiveTv = cancel;
+          timeout = window.setTimeout(() => finish(false), LIVE_TV_DISCOVERY_TIMEOUT_MS);
+          cancelRead = runtime.inputs.loadLatest(finish);
+          if (!active) {
+            cancelRead();
+          }
         }
         return;
       }

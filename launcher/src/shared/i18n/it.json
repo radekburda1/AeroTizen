@@ -236,6 +236,7 @@
   "handoff.watcherUnavailable": "{{homeWatcher}} non disponibile",
   "handoff.watcherRequestFailed": "Richiesta a {{homeWatcher}} non riuscita",
   "handoff.homeUnavailable": "{{samsung}} Home non disponibile su questo dispositivo",
+  "handoff.panelBusy": "Un altro pannello di sistema si sta aprendo. Riprova.",
   "handoff.homeFailed": "Impossibile aprire {{samsung}} Home: {{reason}}",
   "handoff.liveTvFailed": "Impossibile aprire la TV in diretta: {{reason}}",
   "handoff.liveTvNoFocus": "La TV in diretta non ha acquisito il focus",

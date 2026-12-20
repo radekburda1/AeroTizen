@@ -9,7 +9,7 @@ import type { ReadonlyTizenFilesystem } from "./readonlyFilesystem";
 const TV_VIEWER_APP_ID = "org.tizen.tv-viewer";
 const MAIN_OPERATION = "http://tizen.org/appcontrol/operation/main";
 const MOUNTED_STORAGE = { type: "EXTERNAL", state: "MOUNTED" } as const;
-const USB_BROWSER_TIMEOUT_MS = 5_000;
+const SYSTEM_PANEL_TIMEOUT_MS = 5_000;
 const MAIN_VIDEO_WINDOW = "MAIN";
 const ROUTING_FILE = "wgt-private/aerotizen-home-routing-v1.json";
 const MAX_ROUTING_BYTES = 4_096;
@@ -112,7 +112,8 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
   const pending = new Set<() => void>();
   let disposed = false;
   let started = false;
-  let systemPanelPending = false;
+  let systemPanelPending: typeof ACTIONS.home | typeof ACTIONS.usb | null = null;
+  let systemPanelRequest = 0;
   let viewerPending = false;
   let viewerRequest = 0;
 
@@ -404,10 +405,30 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
       return false;
     }
     if (systemPanelPending) {
+      if (systemPanelPending !== action) {
+        runtime.toast(runtime.translate("handoff.panelBusy"));
+      }
       return true;
     }
     const operation = report("request", action);
-    systemPanelPending = true;
+    systemPanelPending = action;
+    viewerRequest++;
+    const request = ++systemPanelRequest;
+    let panelWasHidden = false;
+    let focusTimer: number | undefined;
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        panelWasHidden = true;
+        focus.cancel();
+        accepted();
+      }
+    };
+    const focus = own(() => {
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      if (focusTimer !== undefined) {
+        host.clearTimeout(focusTimer);
+      }
+    });
     let launchTimer: number | undefined;
     const task = own(() => {
       if (launchTimer !== undefined) {
@@ -416,7 +437,8 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
     });
     const failed: AppFailure = (reason, detail) =>
       task.finish(() => {
-        systemPanelPending = false;
+        focus.cancel();
+        systemPanelPending = null;
         if (cancelled(reason)) {
           return;
         }
@@ -430,15 +452,37 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
       });
     const accepted = () =>
       task.finish(() => {
-        systemPanelPending = false;
+        systemPanelPending = null;
         report("accepted", action, operation);
+        if (!usb || panelWasHidden || document.hidden) {
+          focus.cancel();
+          return;
+        }
+        focusTimer = host.setTimeout(() => {
+          focusTimer = undefined;
+          focus.finish(() => {
+            if (request !== systemPanelRequest || panelWasHidden || document.hidden) {
+              return;
+            }
+            report("visibilityUnconfirmed", action, operation);
+            rearmWatcher();
+            runtime.toast(runtime.translate("inputs.usbMediaFallback"));
+          });
+        }, VIEWER_FOCUS_CHECK_MS);
       });
     leaveBeforeLaunch(() => {
       if (!task.active()) {
         return;
       }
+      document.addEventListener("visibilitychange", visibilityChanged);
+      launchTimer = host.setTimeout(() => {
+        if (document.hidden) {
+          accepted();
+        } else {
+          failed(usb ? "USB browser timed out" : "Samsung Home timed out");
+        }
+      }, SYSTEM_PANEL_TIMEOUT_MS);
       if (usb) {
-        launchTimer = host.setTimeout(() => failed("USB browser timed out"), USB_BROWSER_TIMEOUT_MS);
         launchUsbBrowser(accepted, failed, task.active);
       } else {
         launchNativeApp(SAMSUNG_HOME_APP_ID, accepted, failed, task.active);
@@ -449,11 +493,17 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
   return {
     commands: {
       resume: rearmWatcher,
-      suspendForExternal: leaveBeforeLaunch,
+      suspendForExternal(ready, failed) {
+        systemPanelRequest++;
+        viewerRequest++;
+        leaveBeforeLaunch(ready, failed);
+      },
       prepareAppLaunch(appId, ready, failed) {
         if (disposed) {
           return;
         }
+        systemPanelRequest++;
+        viewerRequest++;
         readNativeHome((confirmed) => {
           if (confirmed) {
             ready();
@@ -487,6 +537,7 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
         if (hdmi && !hdmi.selectSource && !canSelectSource) {
           return false;
         }
+        systemPanelRequest++;
         const action = hdmi ? ACTIONS.hdmi : ACTIONS.tv;
         const operation = report("request", action);
         const request = ++viewerRequest;
@@ -619,7 +670,7 @@ export const createNativeNavigation = (host: NativeHost): NativeNavigation => {
         return;
       }
       disposed = true;
-      systemPanelPending = false;
+      systemPanelPending = null;
       viewerPending = false;
       viewerRequest++;
       if (started) {

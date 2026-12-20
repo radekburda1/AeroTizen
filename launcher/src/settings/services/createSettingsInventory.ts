@@ -1,3 +1,4 @@
+import { USB_MEDIA_SOURCE } from "../../shared/inputs/inputSources";
 import type { InputOption } from "../../contracts/launcher";
 import type { LauncherRuntime } from "../../platform/tizen/launcherRuntime";
 import { createStore } from "../../shared/state/createStore";
@@ -13,7 +14,7 @@ export const createSettingsInventory = (
     const inputs = snapshotList<InputOption>(
       runtime.inputs
         .getSnapshot()
-        .sources.filter((source) => source.type !== "TV")
+        .sources.filter((source) => source.type !== "TV" && source.type !== USB_MEDIA_SOURCE.type)
         .map((source) => ({
           port: runtime.inputs.portName(source),
           placeholder: source.editName,

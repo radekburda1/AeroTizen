@@ -236,6 +236,7 @@
   "handoff.watcherUnavailable": "{{homeWatcher}} indisponible",
   "handoff.watcherRequestFailed": "La requête {{homeWatcher}} a échoué",
   "handoff.homeUnavailable": "L’accueil {{samsung}} n’est pas disponible sur cet appareil",
+  "handoff.panelBusy": "Un autre panneau système s’ouvre. Réessayez.",
   "handoff.homeFailed": "Impossible d’ouvrir l’accueil {{samsung}} : {{reason}}",
   "handoff.liveTvFailed": "Impossible d’ouvrir TV en direct : {{reason}}",
   "handoff.liveTvNoFocus": "TV en direct n’a pas pris le focus",

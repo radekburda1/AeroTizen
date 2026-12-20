@@ -53,6 +53,15 @@ export const createInputsService = ({
   let timeout: number | undefined;
   let interval: number | undefined;
   let pending: (() => void) | undefined;
+  const latestWaiters = new Set<(success: boolean) => void>();
+  const finishLatest = (success: boolean) => {
+    if (pending || disposed) {
+      return;
+    }
+    const waiters = [...latestWaiters];
+    latestWaiters.clear();
+    waiters.forEach((done) => done(success));
+  };
   let wasHidden = false;
   let unsubscribers: (() => void)[] = [];
   let reported: readonly InputSource[] = empty;
@@ -320,16 +329,39 @@ export const createInputsService = ({
         }
         if (!records) {
           done?.(false);
+          finishLatest(false);
           return;
         }
         reported = records.map(inputRecord);
         sourcesReady = true;
         publishSources();
         done?.(true);
+        finishLatest(true);
       });
       if (!active) {
         cancelRead();
       }
+    },
+    loadLatest(done) {
+      if (disposed) {
+        done(false);
+        return () => {};
+      }
+      let active = true;
+      const waiter = (success: boolean) => {
+        if (active) {
+          active = false;
+          done(success);
+        }
+      };
+      latestWaiters.add(waiter);
+      if (!pending) {
+        service.load();
+      }
+      return () => {
+        active = false;
+        latestWaiters.delete(waiter);
+      };
     },
     show(source) {
       if (disposed || !source) {
@@ -406,6 +438,7 @@ export const createInputsService = ({
         service.leave();
       }
       disposed = true;
+      latestWaiters.clear();
       platform.ipControl?.dispose();
       if (restoreTimer !== undefined) {
         timers.clearTimeout(restoreTimer);

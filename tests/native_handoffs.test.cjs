@@ -622,6 +622,112 @@ test("USB media stays in AeroTizen if no USB drive is mounted", () => {
   assert.equal(h.requests[1].url, "http://127.0.0.1:47790/home");
 });
 
+const mountedUsb = {
+  listStorages: (done) => done([{ type: "EXTERNAL", state: "MOUNTED", label: "drive" }]),
+  resolve: (_label, done) => done({ name: "drive", fullPath: "/opt/media/drive" }),
+};
+
+test("USB acceptance without a hide rearms the watcher and offers fallback", () => {
+  const h = harness({ filesystem: mountedUsb, visible: true });
+  h.A.inputs.show({ type: "USB", number: 1 });
+  h.requests[0].resolve(200);
+  const focus = h.timers.find((timer) => timer.ms === 2100);
+  assert.ok(focus);
+  focus.fn();
+  assert.equal(h.requests[1].url, "http://127.0.0.1:47790/home");
+  assert.match(h.toasts[0], /Connected Devices/);
+  assert.equal(h.log.snapshot().records.filter(({ event }) => event === "handoff.visibility_unconfirmed").length, 1);
+});
+
+test("USB hide before the focus check cancels fallback, even if a queued timer fires", () => {
+  const h = harness({ filesystem: mountedUsb, visible: true });
+  h.A.inputs.show({ type: "USB", number: 1 });
+  h.requests[0].resolve(200);
+  const focus = h.timers.find((timer) => timer.ms === 2100);
+  assert.ok(focus);
+  h.document.hidden = true;
+  h.documentListeners.visibilitychange();
+  h.document.hidden = false;
+  focus.fn();
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.toasts, []);
+});
+
+test("a stalled Samsung Home launch releases the panel lock and ignores a late success", () => {
+  const h = harness({ filesystem: mountedUsb, visible: true });
+  let lateSuccess;
+  h.tz.application.launch = (_id, success) => {
+    lateSuccess = success;
+  };
+  h.A.homewatch.openSamsungHome();
+  h.requests[0].resolve(200);
+  h.A.homewatch.openSamsungHome();
+  assert.deepEqual(h.toasts, []);
+  h.A.inputs.show({ type: "USB", number: 1 });
+  assert.match(h.toasts[0], /Another system panel/);
+  const timeout = h.timers.find((timer) => timer.ms === 5000);
+  assert.ok(timeout);
+  timeout.fn();
+  assert.match(h.toasts[1], /Samsung Home timed out/);
+  assert.equal(h.requests[1].url, "http://127.0.0.1:47790/home");
+  lateSuccess();
+  assert.equal(h.log.snapshot().records.filter(({ event }) => event === "handoff.accepted").length, 0);
+  h.A.inputs.show({ type: "USB", number: 1 });
+  assert.equal(h.requests[2].url, "http://127.0.0.1:47790/leave");
+  h.requests[2].resolve(200);
+  assert.equal(h.appControls[0].id, "com.samsung.tv.mycontents");
+});
+
+test("a hidden system panel settles a stalled launch without rearming", () => {
+  const h = harness({ visible: true });
+  let lateSuccess;
+  h.tz.application.launch = (_id, success) => {
+    lateSuccess = success;
+  };
+  h.A.homewatch.openSamsungHome();
+  h.requests[0].resolve(200);
+  const timeout = h.timers.find((timer) => timer.ms === 5000);
+  h.document.hidden = true;
+  h.documentListeners.visibilitychange();
+  timeout.fn();
+  lateSuccess();
+  assert.equal(h.log.snapshot().records.filter(({ event }) => event === "handoff.accepted").length, 1);
+  assert.equal(h.log.snapshot().records.filter(({ event }) => event === "handoff.failed").length, 0);
+  assert.deepEqual(h.toasts, []);
+});
+
+test("an old USB focus check cannot rearm during a newer viewer handoff", () => {
+  const h = harness({ filesystem: mountedUsb, visible: true });
+  h.A.inputs.show({ type: "USB", number: 1 });
+  h.requests[0].resolve(200);
+  const focus = h.timers.find((timer) => timer.ms === 2100);
+  assert.ok(focus);
+  h.A.inputs.show({ type: "TV", number: 1 }, { type: "TV", number: 1 });
+  const count = h.requests.length;
+  focus.fn();
+  assert.equal(h.requests.length, count);
+  assert.deepEqual(h.toasts, []);
+});
+
+test("USB failure diagnostics retain only the fixed failure reasons", () => {
+  const missing = harness({ filesystem: { listStorages: (done) => done([]) } });
+  missing.A.inputs.show({ type: "USB", number: 1 });
+  missing.requests[0].resolve(200);
+  assert.equal(
+    missing.log.snapshot().records.find(({ event }) => event === "handoff.failed").data.reason,
+    "USB drive not mounted",
+  );
+
+  const stalled = harness({ filesystem: { listStorages: () => {} }, visible: true });
+  stalled.A.inputs.show({ type: "USB", number: 1 });
+  stalled.requests[0].resolve(200);
+  stalled.timers.find((timer) => timer.ms === 5000).fn();
+  assert.equal(
+    stalled.log.snapshot().records.find(({ event }) => event === "handoff.failed").data.reason,
+    "USB browser timed out",
+  );
+});
+
 test("native Live TV uses the tested /leave before tuning and launching viewer", () => {
   const h = harness();
   const raw = { type: "TV", number: 1 };

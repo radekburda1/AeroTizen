@@ -236,6 +236,7 @@
   "handoff.watcherUnavailable": "{{homeWatcher}} ned verfüegbar",
   "handoff.watcherRequestFailed": "Aafrog a {{homeWatcher}} esch schiefgange",
   "handoff.homeUnavailable": "{{samsung}} Home gits uf dem Grät ned",
+  "handoff.panelBusy": "Es anders Systemfänschter wird grad geöffnet. Bitte nomal versueche.",
   "handoff.homeFailed": "{{samsung}} Home cha ned ufgmacht wärde: {{reason}}",
   "handoff.liveTvFailed": "Live-Fernseh cha ned ufgmacht wärde: {{reason}}",
   "handoff.liveTvNoFocus": "Live-Fernseh het de Fokus ned übernoh",
